@@ -23,7 +23,8 @@ Keep both files up to date when you change how the code or the game works.
 | --- | --- |
 | `web/index.html` | All screens and overlays; import map with `?v=dev` cache stamps |
 | `web/style.css` | All styles; colour tokens on `:root` |
-| `web/js/main.js` | Screens, spot picker, swell panel, session flow, leaderboard UI, input |
+| `web/js/main.js` | Screens, swell panel, session flow, leaderboard UI, input |
+| `web/js/world.js` | `WorldMap`: the home screen spot picker (land outline and spot pins) |
 | `web/js/physics.js` | Shared wave physics, depth grid loading and sampling, `Forecast` |
 | `web/js/map.js` | `SwellMap`: depth rendering, swell ring, crests, drawing helpers for landmarks |
 | `web/js/crests.js` | Crest lines: eikonal travel time over the depths, marching squares |
@@ -32,7 +33,9 @@ Keep both files up to date when you change how the code or the game works.
 | `web/js/spots/index.js` | `SPOTS` list (home screen order) |
 | `web/js/leaderboard.js` | Client for the Google Sheet leaderboard |
 | `web/data/<id>/bathymetry.{bin,json}` | Depth grid per spot |
+| `web/data/world.json` | Simplified world land outline for the home map |
 | `tools/build_bathymetry.py` | Builds the depth grids (real data or modelled) |
+| `tools/build_world.py` | Builds `world.json` from Natural Earth |
 | `tools/serve.py` | Local no-cache server |
 | `leaderboard/Code.gs` | Apps Script backend (all-time board per spot) |
 
@@ -46,6 +49,14 @@ A spot module default-exports:
   `name`, `region` (one short line), `tagline` (2 or 3 words, shown on the picker until
   the player has a best score), `feature` (noun for the bars: "With the {feature}").
 - `peak: [x, y]` in the local frame (metres, x east, y north).
+- `pin: { lat, lon, label }`: where the spot sits on the home world map and which side of
+  its icon the label goes: "right", "left", "above", "below" or "above-left", or
+  `(compact) => side` for a different side on small maps (narrower than 560 px). Pick sides
+  so labels do not cover nearby pins; the map zooms as far as all pins and labels allow.
+- `icon`: SVG markup for a 32 x 32 viewBox, drawn in a round badge on the world map. It
+  shows the spot's mechanism in a few strokes, using the classes `wave` (white crest line;
+  add `thin`, `thick` or `ray`), `floor` (sand seafloor in cross-section), `shallow` (teal
+  shallow water in plan view), `land` and `peak` (white dot).
 - `swell: { period: [min, max, step], dir: [min, max, step], size: [min, max, step] }`.
   Directions are compass degrees the swell comes FROM; a range may pass north by going
   above 360 (for example `[300, 380, 5]`). Sliders start at the minimum.
@@ -91,7 +102,9 @@ from spot code.
 3. Add it to `spots/index.js` and add `"./js/spots/<id>.js": "./js/spots/<id>.js?v=dev"`
    to the import map in `index.html` (otherwise browsers may cache an old copy after a
    deploy).
-4. Check it in a browser: home hover, map before and after lock-in, all three waves, the
+4. Give it a `pin` and an `icon`, and check the home world map at desktop and phone widths
+   (labels must not overlap other pins).
+5. Check it in a browser: home hover, map before and after lock-in, all three waves, the
    final screen. No console errors.
 
 ## Physics conventions

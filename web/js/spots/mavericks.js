@@ -88,6 +88,10 @@ export default {
   tagline: "Ridge lens",
   feature: "ridge",
   peak: [0, 0],
+  pin: { lat: 37.49, lon: -122.50, label: "right" },
+  icon: '<path class="wave ray" d="M6 1V13L16 26M11 1V13L16 26M21 1V13L16 26M26 1V13L16 26"/>'
+    + '<ellipse class="shallow" cx="16" cy="13" rx="12.5" ry="4.5"/>'
+    + '<circle class="peak" cx="16" cy="26" r="2.6"/>',
   swell: { period: [8, 22, 1], dir: [230, 330, 5], size: [1, 7, 0.5] },
   demo: { period: 18, dir: 285, size: 5 },
   barTop: 22,

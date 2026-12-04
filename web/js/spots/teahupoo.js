@@ -126,6 +126,10 @@ export default {
   tagline: "Reef slab",
   feature: "reef",
   peak: [0, 0],
+  pin: { lat: -17.87, lon: -149.25, label: "below" },
+  icon: '<path class="floor" d="M13.5 34L14.5 20.5L32 19.5V34Z"/>'
+    + '<path class="wave thick" d="M1 15C6 15 8 13 10 11.5C12.5 9.5 17 9.5 18.5 12.5C19.5 14.5 17.5 16.5 15.5 15.5"/>'
+    + '<path class="wave thin" d="M20 17Q25 19 31 17"/>',
   swell: { period: [6, 22, 1], dir: [170, 250, 5], size: [1, 5, 0.5] },
   demo: { period: 17, dir: 210, size: 4 },
   barTop: 15,

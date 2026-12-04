@@ -2,6 +2,7 @@ import { compass, loadBathymetry, useBathymetry, waveEnergy } from "./physics.js
 import { SwellMap } from "./map.js";
 import { SurfGame } from "./surf.js";
 import { SPOTS, spotById } from "./spots/index.js";
+import { WorldMap } from "./world.js";
 import * as lb from "./leaderboard.js";
 
 const $ = (id) => document.getElementById(id);
@@ -75,24 +76,15 @@ for (const b of document.querySelectorAll("[data-go]")) {
   b.addEventListener("click", () => show(b.dataset.go));
 }
 
-// Home: one button per spot. Hovering one shows its wave behind the menu.
-const spotList = $("spots");
+// Home: one pin per spot on the world map. Hovering one shows its wave behind the menu.
+const world = new WorldMap($("world"), SPOTS);
+for (const [spot, b] of world.pins) {
+  b.addEventListener("click", () => pickSpot(spot));
+  b.addEventListener("pointerenter", () => preview(spot));
+  b.addEventListener("focus", () => preview(spot));
+}
 function renderSpots() {
-  spotList.innerHTML = "";
-  for (const spot of SPOTS) {
-    const b = document.createElement("button");
-    b.className = "spot" + (spot === state.spot ? " current" : "");
-    b.dataset.spot = spot.id;
-    b.innerHTML = "<b></b><span></span><em></em>";
-    b.children[0].textContent = spot.name;
-    b.children[1].textContent = spot.region;
-    const best = bestOf(spot);
-    b.children[2].textContent = best ? `Best ${best.toLocaleString()}` : spot.tagline;
-    b.addEventListener("click", () => pickSpot(spot));
-    b.addEventListener("pointerenter", () => preview(spot));
-    b.addEventListener("focus", () => preview(spot));
-    spotList.appendChild(b);
-  }
+  for (const spot of SPOTS) world.setBest(spot, bestOf(spot), spot === state.spot);
 }
 
 let previewing = null;
@@ -535,11 +527,15 @@ const KEYMAP = {
   ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",
 };
 
-function moveSpotFocus(step) {
-  const buttons = [...spotList.children];
-  const at = buttons.indexOf(document.activeElement);
-  const from = at >= 0 ? at : SPOTS.indexOf(state.spot) - step;
-  buttons[(from + step + buttons.length) % buttons.length].focus();
+// Arrow keys walk the pins west to east or north to south
+function moveSpotFocus(key) {
+  const across = key === "left" || key === "right";
+  const order = [...SPOTS].sort((p, q) => (across ? p.pin.lon - q.pin.lon : q.pin.lat - p.pin.lat));
+  const step = key === "right" || key === "down" ? 1 : -1;
+  const focused = SPOTS.find((s) => world.pins.get(s) === document.activeElement);
+  const at = order.indexOf(focused ?? state.spot);
+  const next = focused ? order[(at + step + order.length) % order.length] : order[at];
+  world.pins.get(next).focus();
 }
 
 window.addEventListener("keydown", (e) => {
@@ -547,11 +543,11 @@ window.addEventListener("keydown", (e) => {
   const k = KEYMAP[e.code];
   const confirm = e.code === "Enter" || e.code === "NumpadEnter" || e.code === "Space";
   if (k && state.screen === "surf") { state.keys[k] = true; e.preventDefault(); }
-  if (state.screen === "home" && !state.overlay && (k === "up" || k === "down")) {
+  if (state.screen === "home" && !state.overlay && k) {
     e.preventDefault();
-    return moveSpotFocus(k === "down" ? 1 : -1);
+    return moveSpotFocus(k);
   }
-  if (confirm && !(state.screen === "home" && document.activeElement?.matches(".spot"))) e.preventDefault();
+  if (confirm && !(state.screen === "home" && document.activeElement?.matches(".pin"))) e.preventDefault();
   if (e.repeat) return;
 
   if (state.overlay === "tutorial" && confirm) return $("tutorial-go").click();
@@ -565,7 +561,7 @@ window.addEventListener("keydown", (e) => {
     if (e.code === "Escape" || confirm || e.code === "KeyP") pause(false);
     return;
   }
-  if (state.screen === "home" && confirm && !document.activeElement?.matches(".spot")) return pickSpot(state.spot);
+  if (state.screen === "home" && confirm && !document.activeElement?.matches(".pin")) return pickSpot(state.spot);
   if (state.screen === "swell") {
     if (confirm) return state.locked ? surfIt() : lockIn();
     if (e.code === "Escape") return show("home");

@@ -16,7 +16,7 @@ static web page in `web/` with no build step, published with GitHub Pages.
 
 ## How to play
 
-1. **Pick a spot** on the home screen.
+1. **Pick a spot** on the world map. Each icon shows what the seafloor does there.
 2. **Pick a swell** on the map: drag the swell arrow, set period and size.
 3. **Lock it in** to see how the seafloor bends your swell and how big the waves get.
 4. **Surf it**: you are towed into three waves from that swell.
@@ -61,6 +61,8 @@ Then open http://localhost:8000.
 - Nazaré depths: EMODnet Bathymetry Consortium, EMODnet Digital Terrain Model (CC BY 4.0).
 - Other spots: see the credit on each map and `tools/build_bathymetry.py`, which builds
   every grid.
+- World map: Natural Earth 1:50m land polygons (public domain), simplified by
+  `tools/build_world.py`.
 
 Literature:
 

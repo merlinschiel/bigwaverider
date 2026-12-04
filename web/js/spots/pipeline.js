@@ -118,6 +118,9 @@ export default {
   tagline: "Reef ledge",
   feature: "reef",
   peak: PEAK,
+  pin: { lat: 21.67, lon: -158.05, label: (compact) => (compact ? "above-left" : "above") },
+  icon: '<path class="floor" d="M0 34V28L13 27.5L15.5 21L32 20V34Z"/>'
+    + '<path class="wave" d="M1 18C8 18 11 12 13.5 9C16.5 5.5 22 5.5 24 9C26 12.5 23.5 15.5 20.5 14"/>',
   swell: { period: [8, 20, 1], dir: [270, 370, 5], size: [1, 4, 0.5] },
   demo: { period: 16, dir: 315, size: 3 },
   barTop: 12,

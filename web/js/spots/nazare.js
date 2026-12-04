@@ -142,6 +142,9 @@ export default {
   tagline: "Canyon focus",
   feature: "canyon",
   peak: PEAK,
+  pin: { lat: 39.61, lon: -9.10, label: (compact) => (compact ? "above" : "right") },
+  icon: '<path class="floor" d="M0 23H7L11 34L15 23Q24 21 32 17V34H0Z"/>'
+    + '<path class="wave" d="M1 17C8 17 12 15 15 5C17 11 20 15 31 15"/>',
   swell: { period: [6, 22, 1], dir: [240, 340, 5], size: [1, 9, 0.5] },
   demo: { period: 18, dir: 300, size: 7 },
 

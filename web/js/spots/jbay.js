@@ -136,6 +136,9 @@ export default {
   tagline: "Point break",
   feature: "point",
   peak: [0, 0],
+  pin: { lat: -34.03, lon: 24.93, label: "left" },
+  icon: '<path class="land" d="M16 -1C15 4 13 7 14 9C20 14 26 20 33 26V-1Z"/>'
+    + '<path class="wave" d="M8.1 10A6 6 0 0 0 17.9 13.6M3.2 10.9A11 11 0 0 0 21.1 17.4M-1.8 11.8A16 16 0 0 0 24.3 21.3"/>',
   swell: { period: [8, 20, 1], dir: [160, 260, 5], size: [1, 5, 0.5] },
   demo: { period: 16, dir: 210, size: 3.5 },
   barTop: 8,
