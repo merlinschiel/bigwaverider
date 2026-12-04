@@ -1,27 +1,21 @@
 // Swell map: depths, landmarks, the swell arrow and, once locked in, the wave crests.
+// Everything spot-specific comes from spot.map (see js/spots/nazare.js for the fields).
 
-import { PEAK, canyonExcess, compass, depth, shorelineX, travelAngle } from "./physics.js";
+import { bathymetry, coastDist, compass, depth, travelAngle } from "./physics.js";
 import { CrestField } from "./crests.js";
 
-const CENTER = [-2000, 300];
-const SPAN = [9000, 8600];            // always visible (m)
 const CREST_SPEEDUP = 20;
-const DEPTH_TICKS = [5, 20, 50, 100, 200, 500];
-
-const LIGHTHOUSE = [-390, -950];
-const PRAIA_NORTE_Y = 1000;
-const PRAIA_NAZARE_Y = -2050;
-const CANYON_LABEL = [-3300, -2080];
-const CANYON_ANGLE = 0.06;
-const STEEP = [0.07, 0.3];            // bottom slope shaded as steep
-
-const RING_R = 4200;
-const DIR_MIN = 240, DIR_MAX = 340, DIR_STEP = 5;
-const TICKS = [[247.5, "WSW"], [270, "W"], [292.5, "WNW"], [315, "NW"], [337.5, "NNW"]];
-
-const WATER = [[0, [143, 240, 220]], [0.3, [47, 184, 196]], [0.62, [19, 96, 143]], [1, [7, 26, 56]]];
-const TURNED = [158, 235, 255];
 const CREST_PX = 4;
+
+export const DEFAULT_THEME = {
+  water: [[0, [143, 240, 220]], [0.3, [47, 184, 196]], [0.62, [19, 96, 143]], [1, [7, 26, 56]]],
+  deep: 1000,                         // depth (m) drawn darkest
+  land: [[28, 37, 50], [62, 72, 84]], // low and high ground
+  high: 120,                          // land height (m) for the high colour
+  sand: [232, 212, 160],
+  steep: [196, 255, 120],             // tint on steep bottom slopes
+  turned: [158, 235, 255],            // turned crests
+};
 
 function ramp(stops, t) {
   t = Math.min(Math.max(t, 0), 1);
@@ -37,14 +31,14 @@ function ramp(stops, t) {
 }
 
 const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
-const depthT = (h) => Math.min(Math.max(Math.log10(Math.max(h, 1)) / 3, 0), 1);
 const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
-const smooth = (e0, e1, x) => { const t = Math.min(Math.max((x - e0) / (e1 - e0), 0), 1); return t * t * (3 - 2 * t); };
+export const smooth = (e0, e1, x) => { const t = Math.min(Math.max((x - e0) / (e1 - e0), 0), 1); return t * t * (3 - 2 * t); };
 
 export class SwellMap {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
+    this.spot = null;
     this.forecast = null;
     this.swell = { period: 18, dir: 300, size: 7 };
     this.interactive = true;
@@ -61,6 +55,15 @@ export class SwellMap {
     this.bindPointer();
   }
 
+  setSpot(spot) {
+    if (spot === this.spot) return;
+    this.spot = spot;
+    this.cfg = spot.map;
+    this.theme = { ...DEFAULT_THEME, ...spot.map.theme };
+    this.forecast = this.crests = null;
+    this.size = [0, 0];
+  }
+
   resize() {
     const r = this.canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -70,24 +73,29 @@ export class SwellMap {
     this.dpr = dpr;
     this.canvas.width = this.layer.width = this.mask.width = w * dpr;
     this.canvas.height = this.layer.height = this.mask.height = h * dpr;
-    this.scale = Math.min(w / SPAN[0], h / SPAN[1]);
+    this.scale = Math.min(w / this.cfg.span[0], h / this.cfg.span[1]);
     this.renderBathymetry();
     this.renderMask();
     if (this.crests) this.crests.view = null;
   }
 
   toScreen(x, y) {
-    const [w, h] = this.size;
-    return [w / 2 + (x - CENTER[0]) * this.scale, h / 2 - (y - CENTER[1]) * this.scale];
+    const [w, h] = this.size, c = this.cfg.center;
+    return [w / 2 + (x - c[0]) * this.scale, h / 2 - (y - c[1]) * this.scale];
   }
 
   toWorld(px, py) {
-    const [w, h] = this.size;
-    return [CENTER[0] + (px - w / 2) / this.scale, CENTER[1] - (py - h / 2) / this.scale];
+    const [w, h] = this.size, c = this.cfg.center;
+    return [c[0] + (px - w / 2) / this.scale, c[1] - (py - h / 2) / this.scale];
   }
 
   renderBathymetry() {
     const [w, h] = this.size;
+    const th = this.theme, cfg = this.cfg;
+    const ticks = cfg.depthTicks || [5, 20, 50, 100, 200, 500];
+    const steep = cfg.steep || [0.07, 0.3];
+    const logDeep = Math.log10(th.deep);
+    const depthT = (v) => Math.min(Math.max(Math.log10(Math.max(v, 1)) / logDeep, 0), 1);
     const res = 1.25;
     const W = Math.round(w * res), H = Math.round(h * res);
     const metresPerPx = 1 / (this.scale * res);
@@ -96,18 +104,15 @@ export class SwellMap {
     const octx = off.getContext("2d");
     const img = octx.createImageData(W, H);
     const d = new Float32Array(W * H);
-    const inCanyon = new Uint8Array(W * H);
-    const beachX = new Float32Array(W * H);
+    const shore = new Float32Array(W * H);
     for (let j = 0; j < H; j++) {
       for (let i = 0; i < W; i++) {
         const [x, y] = this.toWorld((i + 0.5) / res, (j + 0.5) / res);
-        const v = x > shorelineX(y) + 250 ? Math.min(depth(x, y), -1) : depth(x, y);
-        d[j * W + i] = v;
-        beachX[j * W + i] = x - shorelineX(y);
-        inCanyon[j * W + i] = v > 30 && canyonExcess(x, y, v) > 30 ? 1 : 0;
+        d[j * W + i] = cfg.depthAt ? cfg.depthAt(x, y) : depth(x, y);
+        shore[j * W + i] = coastDist(x, y);
       }
     }
-    const level = (v) => { let k = 0; while (k < DEPTH_TICKS.length && v > DEPTH_TICKS[k]) k++; return k; };
+    const level = (v) => { let k = 0; while (k < ticks.length && v > ticks[k]) k++; return k; };
     for (let j = 0; j < H; j++) {
       for (let i = 0; i < W; i++) {
         const p = j * W + i, v = d[p];
@@ -116,20 +121,24 @@ export class SwellMap {
         if (v <= 0) {
           const e = -v;
           const relief = Math.max(-0.35, Math.min(0.35, ((vr - v) - (vd - v)) / metresPerPx * 4));
-          c = mix([28, 37, 50], [62, 72, 84], Math.min(e / 120, 1)).map((q) => q * (1 + relief));
-          if (e < 4 && beachX[p] < 160) c = [232, 212, 160];
+          c = mix(th.land[0], th.land[1], Math.min(e / th.high, 1)).map((q) => q * (1 + relief));
+          if (e < 4 && shore[p] > -160) c = th.sand;
         } else {
-          c = ramp(WATER, depthT(v));
+          c = ramp(th.water, depthT(v));
           const shade = Math.max(-0.25, Math.min(0.25, (Math.log10(Math.max(vr, 1)) - Math.log10(Math.max(v, 1))) * 6
                                                       - (Math.log10(Math.max(vd, 1)) - Math.log10(Math.max(v, 1))) * 6));
           c = c.map((q) => q * (1 + shade));
-          if (inCanyon[p]) c = mix(c, [10, 30, 90], 0.25);
+          if (cfg.tint) {
+            const [x, y] = this.toWorld((i + 0.5) / res, (j + 0.5) / res);
+            const t = cfg.tint(x, y, v);
+            if (t) c = mix(c, t[0], t[1]);
+          }
           if (vr > 0 && vd > 0 && (level(vr) !== level(v) || level(vd) !== level(v))) {
             c = c.map((q) => q * 0.8 + 255 * 0.2 * 0.6);
           }
           const slope = Math.hypot(vr - v, vd - v) / metresPerPx;
-          const t = smooth(STEEP[0], STEEP[1], slope);
-          if (t > 0) c = mix(c, [196, 255, 120], 0.55 * t);
+          const t = smooth(steep[0], steep[1], slope);
+          if (t > 0) c = mix(c, th.steep, 0.55 * t);
         }
         img.data[p * 4] = c[0]; img.data[p * 4 + 1] = c[1]; img.data[p * 4 + 2] = c[2];
         img.data[p * 4 + 3] = 255;
@@ -139,8 +148,11 @@ export class SwellMap {
     this.bathy = off;
   }
 
+  // Incoming swell lines are drawn only where this is > 0 (offshore)
   renderMask() {
-    this.buildMask((x, y) => smooth(1300, 2900, shorelineX(y) - x), this.mask);
+    const fade = this.cfg.fade || [800, 2000];
+    const f = typeof fade === "function" ? fade : (x, y) => smooth(fade[0], fade[1], coastDist(x, y));
+    this.buildMask(f, this.mask);
   }
 
   // alpha(x, y) mask at quarter resolution
@@ -167,7 +179,7 @@ export class SwellMap {
   }
 
   setForecast(fc) {
-    if (fc !== this.forecast) this.crests = fc ? new CrestField(fc) : null;
+    if (fc !== this.forecast) this.crests = fc ? new CrestField(fc, this.spot) : null;
     this.forecast = fc;
   }
 
@@ -185,7 +197,8 @@ export class SwellMap {
     } else {
       this.drawIncoming();
     }
-    this.drawLandmarks();
+    this.cfg.landmarks(this);
+    this.drawFooter();
     this.drawRing();
     if (this.forecast) this.drawPeak();
   }
@@ -229,12 +242,13 @@ export class SwellMap {
     if (!cf.view) {
       const [w, h] = this.size;
       const [xa, yb] = this.toWorld(-20, -20), [xb, ya] = this.toWorld(w + 20, h + 20);
-      cf.setView(xa, xb, ya, yb, Math.max(30, CREST_PX / this.scale));
+      const g = bathymetry();
+      cf.setView(xa, xb, ya, yb, Math.max(g.dx * 0.4, CREST_PX / this.scale));
     }
     const phase = this.anim % fc.period;
-    const s = this.scale, [w, h] = this.size;
-    const sx = (x) => w / 2 + (x - CENTER[0]) * s, sy = (y) => h / 2 - (y - CENTER[1]) * s;
     const groups = new Map();
+    const [w, h] = this.size, s = this.scale, c = this.cfg.center;
+    const sx = (x) => w / 2 + (x - c[0]) * s, sy = (y) => h / 2 - (y - c[1]) * s;
     cf.contours("T", phase, (x0, y0, x1, y1, e) => {
       const key = Math.round(Math.min(Math.max(e, 0), 2.6) * 10);
       let path = groups.get(key);
@@ -255,17 +269,17 @@ export class SwellMap {
       ctx.lineWidth = width;
       ctx.stroke(path);
     }
-    if (cf.mirror && fc.reflected > 0.03) {
+    if (cf.turned && (cf.turned.strength ?? 1) > 0.03) {
       const path = new Path2D();
       cf.contours("R", phase, (x0, y0, x1, y1) => {
         path.moveTo(sx(x0), sy(y0));
         path.lineTo(sx(x1), sy(y1));
       });
-      const a = Math.min(1, 0.25 + fc.reflected);
-      ctx.strokeStyle = rgb(TURNED, 0.25 * a);
+      const a = Math.min(1, 0.25 + (cf.turned.strength ?? 1));
+      ctx.strokeStyle = rgb(this.theme.turned, 0.25 * a);
       ctx.lineWidth = 5.5;
       ctx.stroke(path);
-      ctx.strokeStyle = rgb(TURNED, 0.95 * a);
+      ctx.strokeStyle = rgb(this.theme.turned, 0.95 * a);
       ctx.lineWidth = 1.8;
       ctx.stroke(path);
     }
@@ -273,7 +287,7 @@ export class SwellMap {
 
   drawPeak() {
     const fc = this.forecast, ctx = this.ctx;
-    const peak = (fc.reflected >= 0.3 && this.crests?.peak) || PEAK;
+    const peak = this.crests?.peak || this.spot.peak;
     const [px, py] = this.toScreen(peak[0], peak[1]);
     const pulse = (this.anim / CREST_SPEEDUP) % 1.6 / 1.6;
     ctx.strokeStyle = `rgba(255,255,255,${0.8 * (1 - pulse)})`;
@@ -281,37 +295,34 @@ export class SwellMap {
     ctx.beginPath(); ctx.arc(px, py, 10 + 22 * pulse, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = "#fff";
     ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
-    this.sidePill(`Peak ${fc.setWave().height.toFixed(0)} m`, px, py, 18, "left");
+    const side = typeof this.cfg.peakSide === "function" ? this.cfg.peakSide(this.small) : this.cfg.peakSide;
+    this.sidePill(`Peak ${fc.setWave().height.toFixed(0)} m`, px, py, 18, side || "left");
   }
 
   get small() { return this.size[0] < 560; }
 
-  drawLandmarks() {
-    const ctx = this.ctx, sm = this.small;
-    this.label("NAZARÉ CANYON", CANYON_LABEL[0], CANYON_LABEL[1], { rotate: CANYON_ANGLE, align: "center",
-      spacing: sm ? "3px" : "5px", font: `800 ${sm ? 12 : 15}px Inter, sans-serif`, color: "rgba(200,244,255,0.95)", shadow: true });
-    this.label("underwater valley, up to 5 km deep", CANYON_LABEL[0], CANYON_LABEL[1] - (sm ? 420 : 330), {
-      rotate: CANYON_ANGLE, align: "center", font: `500 ${sm ? 10 : 12}px Inter, sans-serif`,
-      color: "rgba(200,244,255,0.8)", shadow: true });
-    this.label("NAZARÉ", 1500, -1900, { spacing: "3px", font: "700 12px Inter, sans-serif", color: "rgba(230,240,248,0.7)" });
-
-    this.beach("Praia do Norte", [shorelineX(PRAIA_NORTE_Y), PRAIA_NORTE_Y], "left");
-    this.beach("Praia da Nazaré", [shorelineX(PRAIA_NAZARE_Y), PRAIA_NAZARE_Y], "right");
-    this.lighthouse();
-
-    const [bx, by] = this.toScreen(1000, 3900);
-    ctx.strokeStyle = "rgba(230,240,248,0.7)"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 1000 * this.scale, by); ctx.stroke();
-    this.label("1 km", 1500, 4050, { align: "center", font: "600 11px Inter, sans-serif" });
-
-    const [w, h] = this.size;
+  // Scale bar (bottom left) and depth credit (bottom right)
+  drawFooter() {
+    const ctx = this.ctx, [w, h] = this.size;
+    const target = w / 6 / this.scale;
+    const nice = [100, 200, 250, 500, 1000, 2000, 5000].reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a));
+    const len = nice * this.scale, x = 16, y = h - 14;
+    ctx.strokeStyle = "rgba(230,240,248,0.7)";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y); ctx.stroke();
+    ctx.font = "600 11px Inter, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "rgba(230,240,248,0.85)";
+    ctx.fillText(nice >= 1000 ? `${nice / 1000} km` : `${nice} m`, x + len / 2, y - 6);
+    const credit = this.cfg.credit || bathymetry().credit || "";
     ctx.font = "500 10px Inter, sans-serif";
     ctx.textAlign = "right";
-    ctx.textBaseline = "alphabetic";
     ctx.fillStyle = "rgba(230,240,248,0.55)";
-    ctx.fillText(sm ? "Depths: EMODnet" : "Depths: EMODnet Bathymetry (CC BY 4.0)", w - 8, h - 8);
+    ctx.fillText(this.small ? (this.cfg.creditShort || credit) : credit, w - 8, h - 8);
   }
 
+  // Beach / place marker: sand dot with a name pill
   beach(name, at, side) {
     const ctx = this.ctx;
     const [x, y] = this.toScreen(at[0], at[1]);
@@ -329,9 +340,10 @@ export class SwellMap {
     this.pill(text, side === "right" ? x + gap : x - gap, y, "#fff", "rgba(6,20,35,0.82)", side === "left");
   }
 
-  lighthouse() {
+  // Lighthouse icon with a turning beam
+  lighthouse(at, name, side = "right") {
     const ctx = this.ctx;
-    const [x, y] = this.toScreen(LIGHTHOUSE[0], LIGHTHOUSE[1]);
+    const [x, y] = this.toScreen(at[0], at[1]);
     const a = this.time * 0.9;
     const len = Math.min(110, 1800 * this.scale);
     const g = ctx.createRadialGradient(x, y - 14, 0, x, y - 14, len);
@@ -355,20 +367,25 @@ export class SwellMap {
     ctx.fillRect(x - 4.6, y - 6, 9.2, 4);
     ctx.fillStyle = "#ffe58a";
     ctx.beginPath(); ctx.arc(x, y - 15, 3.4, 0, Math.PI * 2); ctx.fill();
-    this.sidePill("Nazaré Lighthouse", x, y - 4, 14, "right");
+    if (name) this.sidePill(name, x, y - 4, 14, side);
   }
+
+  get ring() { return this.cfg.ring; }
 
   ringPoint(bearing, extra = 0) {
     const b = bearing * Math.PI / 180;
-    const [cx, cy] = this.toScreen(LIGHTHOUSE[0], LIGHTHOUSE[1]);
-    const r = RING_R * this.scale + extra;
+    const [cx, cy] = this.toScreen(this.ring.center[0], this.ring.center[1]);
+    const r = this.ring.radius * this.scale + extra;
     return [cx + r * Math.sin(b), cy - r * Math.cos(b)];
   }
 
+  get dirRange() { return this.spot.swell.dir; }
+
   drawRing() {
     const ctx = this.ctx;
-    const [cx, cy] = this.toScreen(LIGHTHOUSE[0], LIGHTHOUSE[1]);
-    const r = RING_R * this.scale;
+    const [cx, cy] = this.toScreen(this.ring.center[0], this.ring.center[1]);
+    const r = this.ring.radius * this.scale;
+    const [dmin, dmax] = this.dirRange;
     const arc = (b0, b1) => { ctx.beginPath(); ctx.arc(cx, cy, r, (b0 - 90) * Math.PI / 180, (b1 - 90) * Math.PI / 180); };
     const live = this.interactive;
 
@@ -377,14 +394,14 @@ export class SwellMap {
     if (live) {
       ctx.strokeStyle = "rgba(255,255,255,0.10)";
       ctx.lineWidth = 16;
-      arc(DIR_MIN, DIR_MAX); ctx.stroke();
+      arc(dmin, dmax); ctx.stroke();
     }
     ctx.strokeStyle = `rgba(255,255,255,${live ? 0.55 : 0.3})`;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([2, 5]);
-    arc(DIR_MIN - 8, DIR_MAX + 8); ctx.stroke();
+    arc(dmin - 8, dmax + 8); ctx.stroke();
     ctx.setLineDash([]);
-    for (const [b, name] of TICKS) {
+    for (let b = Math.ceil(dmin / 22.5) * 22.5; b <= dmax; b += 22.5) {
       if (Math.abs(b - this.swell.dir) < 11) continue;
       const [x0, y0] = this.ringPoint(b, -5), [x1, y1] = this.ringPoint(b, 5);
       ctx.strokeStyle = "rgba(255,255,255,0.6)";
@@ -394,7 +411,7 @@ export class SwellMap {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "rgba(230,240,248,0.8)";
-      ctx.fillText(name, lx, ly);
+      ctx.fillText(compass(b), lx, ly);
     }
 
     const dir = this.swell.dir;
@@ -430,30 +447,37 @@ export class SwellMap {
     const [px, py] = this.ringPoint(dir, 30);
     const text = `Swell from ${compass(dir)}`;
     const tw = this.pillWidth(text);
-    this.pill(text, Math.max(8, px - tw / 2), py, "#10131a", "#ff7a59");
+    this.pill(text, Math.min(Math.max(8, px - tw / 2), this.size[0] - tw - 8), py, "#10131a", "#ff7a59");
   }
 
   bindPointer() {
     const c = this.canvas;
     const local = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const centre = () => this.toScreen(this.ring.center[0], this.ring.center[1]);
     const bearingAt = ([px, py]) => {
-      const [cx, cy] = this.toScreen(LIGHTHOUSE[0], LIGHTHOUSE[1]);
+      const [cx, cy] = centre();
       return ((Math.atan2(px - cx, cy - py) * 180 / Math.PI) + 360) % 360;
     };
+    // bearing relative to the middle of the allowed range, so ranges across north work
+    const rel = (b) => {
+      const [lo, hi] = this.dirRange, mid = (lo + hi) / 2;
+      return mid + ((b - mid) % 360 + 540) % 360 - 180;
+    };
     const onRing = (p) => {
-      const [cx, cy] = this.toScreen(LIGHTHOUSE[0], LIGHTHOUSE[1]);
+      const [cx, cy] = centre();
       const [kx, ky] = this.ringPoint(this.swell.dir);
       if (Math.hypot(p[0] - kx, p[1] - ky) < 30) return true;
-      const b = bearingAt(p);
-      return Math.abs(Math.hypot(p[0] - cx, p[1] - cy) - RING_R * this.scale) < 30 && b > DIR_MIN - 15 && b < DIR_MAX + 15;
+      const b = rel(bearingAt(p)), [lo, hi] = this.dirRange;
+      return Math.abs(Math.hypot(p[0] - cx, p[1] - cy) - this.ring.radius * this.scale) < 30 && b > lo - 15 && b < hi + 15;
     };
     const set = (p) => {
-      const b = Math.min(Math.max(bearingAt(p), DIR_MIN), DIR_MAX);
-      const d = Math.round(b / DIR_STEP) * DIR_STEP;
+      const [lo, hi, step] = this.dirRange;
+      const b = Math.min(Math.max(rel(bearingAt(p)), lo), hi);
+      const d = Math.round(b / step) * step;
       if (d !== this.swell.dir && this.onDirection) this.onDirection(d);
     };
     c.addEventListener("pointerdown", (e) => {
-      if (!this.interactive) return;
+      if (!this.interactive || !this.spot) return;
       const p = local(e);
       if (!onRing(p)) return;
       this.dragging = true;
@@ -462,6 +486,7 @@ export class SwellMap {
       e.preventDefault();
     });
     c.addEventListener("pointermove", (e) => {
+      if (!this.spot) return;
       const p = local(e);
       if (this.dragging) return set(p);
       this.hover = this.interactive && onRing(p);
@@ -492,6 +517,7 @@ export class SwellMap {
     ctx.fillText(text, x + (sm ? 7 : 9), y + 1);
   }
 
+  // Text on the map at world position (x, y)
   label(text, x, y, opts = {}) {
     const ctx = this.ctx;
     const [sx, sy] = this.toScreen(x, y);

@@ -26,7 +26,21 @@ const POSES = {
          [-0.12, 1.62], [-0.3, 1.7], [-0.4, 2.0], [0.3, 1.7], [0.5, 2.0]],
 };
 
-let foamSprite = null, cloudSprites = null;
+// Look of the surf view. Spots override any of these through spot.scene (js/spots/*.js);
+// backdrop(ctx, game, x, y) draws the coast on the horizon, x = anchor, y = horizon line.
+export const DEFAULT_SCENE = {
+  sky: [[0, "#0b1f3d"], [0.5, "#33557d"], [0.82, "#d99a8a"], [1, "#ffd0a0"]],
+  sun: { x: 0.76, glow: [255, 230, 190], disc: "#fff4dc", size: 26 },
+  clouds: 1,
+  cloudTint: [255, 236, 224],
+  haze: [255, 208, 160],
+  face: [[0, "#c4f7ee"], [0.1, "#6edbd2"], [0.38, "#1d93a6"], [0.72, "#0c5576"], [1, "#06304b"]],
+  flats: ["#0e5876", "#03192a"],
+  backdrop: null,
+};
+
+let foamSprite = null;
+const cloudSets = new Map();
 
 function softDot(size, color) {
   const c = document.createElement("canvas");
@@ -41,7 +55,7 @@ function softDot(size, color) {
   return c;
 }
 
-function makeCloud(seed) {
+function makeCloud(seed, [r, gr, b]) {
   let s = seed;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   const c = document.createElement("canvas");
@@ -51,30 +65,33 @@ function makeCloud(seed) {
   for (let i = 0; i < 10; i++) {
     const w = 120 + rnd() * 180, h = 40 + rnd() * 50;
     const x = 30 + rnd() * (520 - w - 60), y = 130 - h - rnd() * 40;
-    g.fillStyle = `rgba(255,${226 + rnd() * 20 | 0},${214 + rnd() * 20 | 0},${0.35 + rnd() * 0.3})`;
+    g.fillStyle = `rgba(${r},${gr - 10 + rnd() * 20 | 0},${b - 10 + rnd() * 20 | 0},${0.35 + rnd() * 0.3})`;
     g.beginPath(); g.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); g.fill();
   }
   return c;
 }
 
 export class SurfGame {
-  constructor(wave, { index = 0, demo = false, seed = Math.random() } = {}) {
+  constructor(wave, { index = 0, demo = false, seed = Math.random(), scene = {} } = {}) {
     if (!foamSprite) {
       foamSprite = softDot(64, (a) => `rgba(255,255,255,${a})`);
-      cloudSprites = [makeCloud(7), makeCloud(19), makeCloud(41)];
     }
     this.wave = wave;
+    this.scene = { ...DEFAULT_SCENE, ...scene, sun: { ...DEFAULT_SCENE.sun, ...scene.sun } };
+    const tint = this.scene.cloudTint, key = tint.join();
+    if (!cloudSets.has(key)) cloudSets.set(key, [makeCloud(7, tint), makeCloud(19, tint), makeCloud(41, tint)]);
+    this.cloudSprites = cloudSets.get(key);
     this.index = index;
     this.demo = demo;
     this.H = Math.max(wave.height, 1.2);
     this.c = wave.speed;
     this.plunging = wave.breaker !== "spilling";
     this.ppm = clamp(430 / this.H, 14, 46);
-    this.vp = 0.6 * this.c;                    // peel speed
+    this.vp = 0.6 * this.c * (wave.peel ?? 1); // peel speed
     this.s0 = 0.92 * this.vp;
     this.smin = 0.3 * this.vp;
     this.smax = 1.5 * this.vp;
-    this.lc = (this.plunging ? 0.9 : 0.3) * this.H;
+    this.lc = (this.plunging ? 0.9 * (wave.lip ?? 1) : 0.3) * this.H;
     this.mult = Math.max(1, Math.round(this.H / 4 * 10) / 10);
     this.phases = [seed * 6.3, (seed * 7.7) % 6.3];
 
@@ -378,72 +395,54 @@ export class SurfGame {
   }
 
   drawSky(ctx) {
-    const { w } = this.view;
+    const { w } = this.view, sc = this.scene;
     const lip = this.lipY;
     const g = ctx.createLinearGradient(0, 0, 0, lip + 4);
-    g.addColorStop(0, "#0b1f3d");
-    g.addColorStop(0.5, "#33557d");
-    g.addColorStop(0.82, "#d99a8a");
-    g.addColorStop(1, "#ffd0a0");
+    for (const [t, c] of sc.sky) g.addColorStop(t, c);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, lip + 4);
-    const sx = w * 0.76, sy = Math.max(80, lip - 70);
+    const sun = sc.sun, [r, gr, b] = sun.glow;
+    const sx = w * sun.x, sy = Math.max(80, lip - 70);
     const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, 320);
-    glow.addColorStop(0, "rgba(255,230,190,0.9)");
-    glow.addColorStop(0.12, "rgba(255,210,160,0.5)");
-    glow.addColorStop(1, "rgba(255,180,140,0)");
+    glow.addColorStop(0, `rgba(${r},${gr},${b},0.9)`);
+    glow.addColorStop(0.12, `rgba(${r},${gr},${b},0.5)`);
+    glow.addColorStop(1, `rgba(${r},${gr},${b},0)`);
     ctx.fillStyle = glow;
     ctx.fillRect(sx - 320, sy - 320, 640, 640);
-    ctx.fillStyle = "#fff4dc";
-    ctx.beginPath(); ctx.arc(sx, sy, 26, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = sun.disc;
+    ctx.beginPath(); ctx.arc(sx, sy, sun.size, 0, Math.PI * 2); ctx.fill();
+    if (!sc.clouds) return;
     const par = this.cam * this.ppm * 0.02;
+    ctx.globalAlpha = sc.clouds;
     for (const c of this.clouds) {
-      const img = cloudSprites[c.k];
+      const img = this.cloudSprites[c.k];
       const cw = img.width * c.scale;
       const x = ((c.x - par) % (w + cw + 200) + (w + cw + 200)) % (w + cw + 200) - cw - 100;
       ctx.drawImage(img, x, c.y * lip, cw, img.height * c.scale);
     }
+    ctx.globalAlpha = 1;
   }
 
   drawHeadland(ctx) {
-    const bx = this.view.w * 0.3 - this.cam * this.ppm * 0.03;
-    const by = this.lipY + 6;
-    const g = ctx.createLinearGradient(0, by - 90, 0, by);
-    g.addColorStop(0, "rgba(70,84,116,0.95)");
-    g.addColorStop(1, "rgba(150,140,150,0.9)");
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(bx - 700, by);
-    ctx.lineTo(bx - 700, by - 84);
-    ctx.bezierCurveTo(bx - 420, by - 92, bx - 200, by - 86, bx - 90, by - 64);
-    ctx.bezierCurveTo(bx - 40, by - 52, bx + 10, by - 30, bx + 50, by);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#e9e0cf";
-    ctx.fillRect(bx - 128, by - 82, 34, 12);
-    ctx.fillStyle = "#e0484a";
-    ctx.fillRect(bx - 110, by - 98, 8, 16);
-    ctx.fillStyle = "#fff1c8";
-    ctx.fillRect(bx - 109, by - 102, 6, 4);
-    const hz = ctx.createLinearGradient(0, by - 90, 0, by);
-    hz.addColorStop(0, "rgba(255,208,160,0)");
-    hz.addColorStop(1, "rgba(255,208,160,0.35)");
+    const x = this.view.w * 0.3 - this.cam * this.ppm * 0.03;
+    const y = this.lipY + 6;
+    if (this.scene.backdrop) this.scene.backdrop(ctx, this, x, y);
+    const [r, g, b] = this.scene.haze;
+    const hz = ctx.createLinearGradient(0, y - 90, 0, y);
+    hz.addColorStop(0, `rgba(${r},${g},${b},0)`);
+    hz.addColorStop(1, `rgba(${r},${g},${b},0.35)`);
     ctx.fillStyle = hz;
-    ctx.fillRect(0, by - 90, this.view.w, 90);
+    ctx.fillRect(0, y - 90, this.view.w, 90);
   }
 
   drawFace(ctx) {
     const { w } = this.view;
     const top = this.lipY, bottom = this.trough;
     const g = ctx.createLinearGradient(0, top, 0, bottom);
-    g.addColorStop(0, "#c4f7ee");
-    g.addColorStop(0.1, "#6edbd2");
-    g.addColorStop(0.38, "#1d93a6");
-    g.addColorStop(0.72, "#0c5576");
-    g.addColorStop(1, "#06304b");
+    for (const [t, c] of this.scene.face) g.addColorStop(t, c);
     ctx.fillStyle = g;
     ctx.fillRect(0, top, w, bottom - top);
-    const sx = w * 0.76;
+    const sx = w * this.scene.sun.x;
     const gl = ctx.createRadialGradient(sx, top + 30, 0, sx, top + 30, (bottom - top) * 0.9);
     gl.addColorStop(0, "rgba(255,236,200,0.35)");
     gl.addColorStop(1, "rgba(255,236,200,0)");
@@ -557,8 +556,8 @@ export class SurfGame {
     const { w, h } = this.view;
     const y0 = this.trough;
     const g = ctx.createLinearGradient(0, y0, 0, h);
-    g.addColorStop(0, "#0e5876");
-    g.addColorStop(1, "#03192a");
+    g.addColorStop(0, this.scene.flats[0]);
+    g.addColorStop(1, this.scene.flats[1]);
     ctx.fillStyle = g;
     ctx.fillRect(0, y0, w, h - y0);
     const x0 = this.sx(this.xc);

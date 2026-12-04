@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Nazar&eacute; Canyon Surf</title>
-  <meta name="description" content="A small surf game about why the Nazare canyon makes the biggest surfed waves on Earth.">
+  <title>Big Wave Rider</title>
+  <meta name="description" content="A small surf game about how the seafloor shapes the waves at five famous surf spots.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Unbounded:wght@600;800&display=swap" rel="stylesheet">
@@ -15,30 +15,34 @@
         "./js/map.js": "./js/map.js?v=dev",
         "./js/crests.js": "./js/crests.js?v=dev",
         "./js/surf.js": "./js/surf.js?v=dev",
-        "./js/leaderboard.js": "./js/leaderboard.js?v=dev" } }
+        "./js/leaderboard.js": "./js/leaderboard.js?v=dev",
+        "./js/spots/index.js": "./js/spots/index.js?v=dev",
+        "./js/spots/nazare.js": "./js/spots/nazare.js?v=dev",
+        "./js/spots/pipeline.js": "./js/spots/pipeline.js?v=dev",
+        "./js/spots/mavericks.js": "./js/spots/mavericks.js?v=dev",
+        "./js/spots/jbay.js": "./js/spots/jbay.js?v=dev",
+        "./js/spots/teahupoo.js": "./js/spots/teahupoo.js?v=dev" } }
   </script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23071a2c'/%3E%3Cpath d='M4 22c5 0 6-12 14-12 5 0 8 4 8 8-3-3-7-2-8 2-1 3 3 4 5 2' fill='none' stroke='%234fe3d0' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
   <script>
-    window.nazareFail = function (e) {
-      if (window.nazareStarted) return;
+    window.gameFail = function (e) {
+      if (window.gameStarted) return;
       var t = e && e.target;
       if (t && t.tagName && t.tagName !== "SCRIPT") return;
       var el = document.getElementById("load-error");
       if (el) el.hidden = false;
     };
-    window.addEventListener("error", window.nazareFail, true);
-    window.addEventListener("unhandledrejection", window.nazareFail);
+    window.addEventListener("error", window.gameFail, true);
+    window.addEventListener("unhandledrejection", window.gameFail);
   </script>
   <canvas id="sea"></canvas>
   <section id="home" class="screen active">
     <div class="home-card">
-      <p class="eyebrow">Praia do Norte, Portugal</p>
-      <h1>NAZAR&Eacute;</h1>
-      <p class="tagline">Ride the biggest waves on Earth</p>
-      <button class="btn primary big" data-go="swell">Play</button>
-      <p class="hint"><kbd>Enter</kbd> to start</p>
+      <h1>BIG WAVE<br>RIDER</h1>
+      <p class="tagline">Pick a spot</p>
+      <div class="spots" id="spots"></div>
       <p class="load-error" id="load-error" hidden>The game could not start. Reload the page with
         <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>R</kbd>.</p>
     </div>
@@ -46,20 +50,23 @@
   <section id="swell" class="screen">
     <div class="map-wrap">
       <canvas id="map"></canvas>
-      <button class="btn ghost back" data-go="home" aria-label="Back">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
+      <div class="map-top">
+        <button class="btn ghost back" data-go="home" aria-label="Back to spots">
+          <svg viewBox="0 0 24 24" width="18" height="18"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <p class="spot-chip glass"><b id="s-name"></b><span id="s-region"></span></p>
+      </div>
     </div>
     <aside class="panel glass">
       <div class="pick" id="pick">
         <h2>Pick a swell</h2>
         <p class="hint-line">Find the swell that makes the biggest wave.</p>
         <label class="slider"><span>Wave period<b id="v-period"></b></span>
-          <input type="range" id="period" min="6" max="22" step="1"></label>
+          <input type="range" id="period"></label>
         <label class="slider"><span>Coming from<b id="v-dir"></b></span>
-          <input type="range" id="dir" min="240" max="340" step="5"></label>
+          <input type="range" id="dir"></label>
         <label class="slider"><span>Wave height in deep water<b id="v-size"></b></span>
-          <input type="range" id="size" min="1" max="9" step="0.5"></label>
+          <input type="range" id="size"></label>
         <button class="btn primary wide" id="lock-in">Lock in swell</button>
       </div>
 
@@ -69,8 +76,8 @@
           <p class="label">Biggest wave you will surf</p>
           <p class="big-number"><span id="r-height">--</span><small>m</small></p>
           <div class="bars">
-            <div class="bar-row"><span>With the canyon</span><div class="bar"><i id="b-canyon"></i></div><b id="r-canyon"></b></div>
-            <div class="bar-row muted"><span>Without the canyon</span><div class="bar"><i id="b-plain"></i></div><b id="r-plain"></b></div>
+            <div class="bar-row"><span id="l-with"></span><div class="bar"><i id="b-with"></i></div><b id="r-with"></b></div>
+            <div class="bar-row muted"><span id="l-without"></span><div class="bar"><i id="b-plain"></i></div><b id="r-plain"></b></div>
           </div>
           <p class="explain" id="r-explain"></p>
         </div>
@@ -102,10 +109,10 @@
 
   <section id="board" class="screen">
     <div class="board-main">
-      <p class="eyebrow">Leaderboard</p>
-      <h2 class="board-title">NAZAR&Eacute;</h2>
+      <h2 class="board-title" id="bd-title">Big Wave Rider</h2>
       <p class="board-meta" id="bd-meta">Loading scores...</p>
       <ol class="board-list" id="bd-list"></ol>
+      <div class="board-spots" id="bd-spots"></div>
     </div>
     <aside class="board-join glass">
       <div class="qr" id="bd-qr"></div>
@@ -140,7 +147,7 @@
 
   <div id="final" class="overlay">
     <div class="card glass center">
-      <p class="eyebrow">Session over</p>
+      <p class="eyebrow" id="f-kicker">Session over</p>
       <p class="big-number"><span id="f-total">0</span></p>
       <p class="record" id="f-record"></p>
       <div class="waves" id="f-waves"></div>
@@ -157,6 +164,7 @@
       <div class="row">
         <button class="btn primary" id="f-again">Surf again</button>
         <button class="btn ghost" id="f-swell">New swell</button>
+        <button class="btn ghost" id="f-spot">Other spot</button>
       </div>
     </div>
   </div>

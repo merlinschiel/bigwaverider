@@ -1,0 +1,2 @@
+@AGENTS.md
+@GAME_DESIGN.md

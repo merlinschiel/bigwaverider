@@ -1,17 +1,15 @@
-import { compass, forecast, loadBathymetry, waveEnergy } from "./physics.js";
+import { compass, loadBathymetry, useBathymetry, waveEnergy } from "./physics.js";
 import { SwellMap } from "./map.js";
 import { SurfGame } from "./surf.js";
+import { SPOTS, spotById } from "./spots/index.js";
 import * as lb from "./leaderboard.js";
 
 const $ = (id) => document.getElementById(id);
 
-await loadBathymetry();
-
-const START_SWELL = { period: 6, dir: 240, size: 1 };
-const DEMO_SWELL = { period: 18, dir: 300, size: 7 };
 // Offshore height of each wave in a session as a multiple of Hs; the last is the set wave
 const SET_SEQUENCE = [1.0, 1.4, 1.8];
 const WAVE_NAMES = ["Wave 1 of 3", "Wave 2 of 3", "Set wave"];
+const DEMO_WAVE = { height: 16, speed: 19, breaker: "plunging", depth: 20 };
 
 const store = {
   get(key, fallback) {
@@ -20,20 +18,24 @@ const store = {
   },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } },
 };
+// keys from the single-spot version
+for (const [from, to] of [["nazare-best", "bwr-best-nazare"], ["nazare-tutorial", "bwr-tutorial"], ["nazare-name", "bwr-name"]]) {
+  if (store.get(to, null) === null && store.get(from, null) !== null) store.set(to, store.get(from));
+}
+const bestOf = (spot) => store.get(`bwr-best-${spot.id}`, 0);
 
 const state = {
   screen: "home",
   overlay: null,
-  swell: { ...START_SWELL },
+  spot: spotById(store.get("bwr-spot", "")) || SPOTS[0],
+  swell: null,
   fc: null,
   locked: false,
-  demoFc: null,
   game: null,
   session: null,
   paused: false,
   endShown: false,
   keys: { up: false, down: false, left: false, right: false },
-  best: store.get("nazare-best", 0),
 };
 
 const sea = $("sea");
@@ -53,18 +55,14 @@ function resize() {
 window.addEventListener("resize", resize);
 resize();
 
-const DEMO_WAVE = { height: 16, speed: 19, breaker: "plunging", depth: 20 };
-state.game = new SurfGame(DEMO_WAVE, { demo: true });
+state.game = new SurfGame(DEMO_WAVE, { demo: true, scene: state.spot.scene });
 
 function show(screen) {
   state.screen = screen;
   for (const s of document.querySelectorAll(".screen")) s.classList.toggle("active", s.id === screen);
   if (document.activeElement) document.activeElement.blur();
   if (screen === "swell") enterSwell();
-  if (screen === "home" && !state.game?.demo) {
-    const fc = state.fc || state.demoFc;
-    state.game = new SurfGame(fc ? fc.setWave() : DEMO_WAVE, { demo: true });
-  }
+  if (screen === "home") { renderSpots(); preview(state.spot); }
 }
 
 function overlay(id) {
@@ -77,10 +75,78 @@ for (const b of document.querySelectorAll("[data-go]")) {
   b.addEventListener("click", () => show(b.dataset.go));
 }
 
+// Home: one button per spot. Hovering one shows its wave behind the menu.
+const spotList = $("spots");
+function renderSpots() {
+  spotList.innerHTML = "";
+  for (const spot of SPOTS) {
+    const b = document.createElement("button");
+    b.className = "spot" + (spot === state.spot ? " current" : "");
+    b.dataset.spot = spot.id;
+    b.innerHTML = "<b></b><span></span><em></em>";
+    b.children[0].textContent = spot.name;
+    b.children[1].textContent = spot.region;
+    const best = bestOf(spot);
+    b.children[2].textContent = best ? `Best ${best.toLocaleString()}` : spot.tagline;
+    b.addEventListener("click", () => pickSpot(spot));
+    b.addEventListener("pointerenter", () => preview(spot));
+    b.addEventListener("focus", () => preview(spot));
+    spotList.appendChild(b);
+  }
+}
+
+let previewing = null;
+async function preview(spot) {
+  if (previewing === spot && state.game?.demo) return;
+  previewing = spot;
+  try {
+    await loadBathymetry(spot.id);
+  } catch { previewing = null; return; }
+  if (previewing !== spot || state.screen !== "home") return;
+  useBathymetry(spot.id);
+  const d = spot.demo;
+  const wave = spot.forecast(d.period, d.dir, d.size).setWave();
+  state.game = new SurfGame(wave, { demo: true, scene: spot.scene });
+}
+
+let picking = null;
+async function pickSpot(spot) {
+  picking = spot;
+  try {
+    await loadBathymetry(spot.id);
+  } catch {
+    $("load-error").hidden = false;
+    return;
+  }
+  if (picking !== spot || state.screen !== "home") return;
+  if (spot !== state.spot || !state.swell) {
+    state.spot = spot;
+    state.swell = startSwell(spot);
+    unlock();
+  }
+  store.set("bwr-spot", spot.id);
+  show("swell");
+}
+
+// Sliders start at their minimum: finding the right swell is the game
+const startSwell = (spot) => ({ period: spot.swell.period[0], dir: spot.swell.dir[0], size: spot.swell.size[0] });
+
 const map = new SwellMap($("map"));
-map.swell = state.swell;
 map.onDirection = (dir) => { state.swell.dir = dir; syncSliders(); };
 const sliders = { period: $("period"), dir: $("dir"), size: $("size") };
+
+function setupSpot(spot) {
+  map.setSpot(spot);
+  map.swell = state.swell;
+  for (const [key, el] of Object.entries(sliders)) {
+    const [min, max, step] = spot.swell[key];
+    Object.assign(el, { min, max, step });
+  }
+  $("s-name").textContent = spot.name;
+  $("s-region").textContent = spot.region;
+  $("l-with").textContent = `With the ${spot.feature}`;
+  $("l-without").textContent = `Without the ${spot.feature}`;
+}
 
 function syncSliders() {
   const s = state.swell;
@@ -90,10 +156,12 @@ function syncSliders() {
   updateLabels();
 }
 
+const deg = (d) => ((d % 360) + 360) % 360;
+
 function updateLabels() {
   const s = state.swell;
   $("v-period").textContent = `${s.period} s`;
-  $("v-dir").textContent = `${compass(s.dir)} (${s.dir} deg)`;
+  $("v-dir").textContent = `${compass(s.dir)} (${deg(s.dir)} deg)`;
   $("v-size").textContent = `${s.size} m`;
   for (const el of Object.values(sliders)) {
     const t = (el.value - el.min) / (el.max - el.min);
@@ -108,7 +176,13 @@ for (const [key, el] of Object.entries(sliders)) {
   });
 }
 
-function enterSwell() {
+async function enterSwell() {
+  const spot = state.spot;
+  await loadBathymetry(spot.id);
+  if (state.spot !== spot || state.screen !== "swell") return;
+  useBathymetry(spot.id);
+  if (!state.swell) state.swell = startSwell(spot);
+  setupSpot(spot);
   syncSliders();
   setSwellMode(state.locked);
   if (state.locked) fillReveal(false);
@@ -126,7 +200,8 @@ function setSwellMode(revealed) {
 function lockIn() {
   if (state.locked) return;
   const s = state.swell;
-  state.fc = forecast(s.period, s.dir, s.size);
+  useBathymetry(state.spot.id);
+  state.fc = state.spot.forecast(s.period, s.dir, s.size);
   state.locked = true;
   setSwellMode(true);
   fillReveal(true);
@@ -140,31 +215,24 @@ function unlock() {
 function fillReveal(animate) {
   const s = state.swell, fc = state.fc;
   const big = fc.setWave(), plain = fc.setWave(false);
-  const top = Math.max(25, big.height, plain.height);
+  const top = Math.max(state.spot.barTop ?? 25, big.height, plain.height);
   $("picked").textContent = `${s.period} s waves from the ${compass(s.dir)}, ${s.size} m high in deep water`;
-  $("r-canyon").textContent = `${big.height.toFixed(0)} m`;
+  $("r-with").textContent = `${big.height.toFixed(0)} m`;
   $("r-plain").textContent = `${plain.height.toFixed(0)} m`;
   const bars = () => {
-    $("b-canyon").style.width = `${(big.height / top) * 100}%`;
+    $("b-with").style.width = `${(big.height / top) * 100}%`;
     $("b-plain").style.width = `${(plain.height / top) * 100}%`;
   };
   if (animate) {
-    $("b-canyon").style.width = $("b-plain").style.width = "0%";
+    $("b-with").style.width = $("b-plain").style.width = "0%";
     requestAnimationFrame(() => requestAnimationFrame(bars));
     countUp($("r-height"), big.height, 1100);
   } else {
     bars();
     $("r-height").textContent = big.height.toFixed(0);
   }
-  let msg;
-  if (fc.reflected >= 0.5) msg = "The canyon edge turns the swell back onto the peak, and the heights add up.";
-  else if (fc.incidence > 60) msg = "From this direction the swell runs along the canyon edge and hardly hits it.";
-  else if (s.period < 12) msg = "Short swell slips across the canyon edge, so little is turned back.";
-  else msg = "From this direction the swell hits the canyon edge too head-on and crosses it.";
-  if (big.breaker === "plunging") msg += " Long swell breaks steep and hollow: look for the barrel.";
-  $("r-explain").textContent = msg;
-  const tooSmall = big.height < 1;
-  $("surf-it").textContent = tooSmall ? "Too small to surf, pick again" : "Surf it";
+  $("r-explain").textContent = state.spot.explain(fc);
+  $("surf-it").textContent = big.height < 1 ? "Too small to surf, pick again" : "Surf it";
 }
 
 function countUp(el, target, ms) {
@@ -184,7 +252,7 @@ $("surf-it").addEventListener("click", surfIt);
 function surfIt() {
   if (!state.fc) return;
   if (state.fc.setWave().height < 1) { unlock(); return enterSwell(); }
-  if (!store.get("nazare-tutorial", false)) {
+  if (!store.get("bwr-tutorial", false)) {
     tutorialThen = startSession;
     overlay("tutorial");
     return;
@@ -194,7 +262,7 @@ function surfIt() {
 
 let tutorialThen = null;
 $("tutorial-go").addEventListener("click", () => {
-  store.set("nazare-tutorial", true);
+  store.set("bwr-tutorial", true);
   overlay(null);
   const then = tutorialThen;
   tutorialThen = null;
@@ -203,7 +271,7 @@ $("tutorial-go").addEventListener("click", () => {
 
 function startSession() {
   overlay(null);
-  state.session = { fc: state.fc, swell: { ...state.swell }, scores: [], posted: false };
+  state.session = { spot: state.spot, fc: state.fc, swell: { ...state.swell }, scores: [], posted: false };
   nextWave();
 }
 
@@ -213,7 +281,7 @@ function nextWave() {
   if (sess.scores.length >= SET_SEQUENCE.length) return showFinal();
   const i = sess.scores.length;
   const wave = sess.fc.wave(SET_SEQUENCE[i] * sess.fc.h0);
-  state.game = new SurfGame(wave, { index: i });
+  state.game = new SurfGame(wave, { index: i, scene: sess.spot.scene });
   state.endShown = false;
   state.paused = false;
   $("h-wave").textContent = WAVE_NAMES[i];
@@ -245,10 +313,15 @@ function showWaveEnd() {
     list.appendChild(li);
   }
   const kmh = (r.speed * 3.6).toFixed(0);
+  const gain = sess.fc.featureGain;
   const facts = [
-    `This wave moved at ${kmh} km/h. Far too fast to paddle into, so you get towed in.`,
+    r.speed > 9
+      ? `This wave moved at ${kmh} km/h. Far too fast to paddle into, so you get towed in.`
+      : `This wave moved at ${kmh} km/h. Breaking waves travel at about the square root of g times the depth.`,
     `Wave energy grows with height squared: this one packs ${(waveEnergy(r.height) / 1000).toFixed(0)} kJ in every square metre.`,
-    `Set waves are about 1.8 times the average wave. The canyon made this swell ${sess.fc.canyonGain.toFixed(1)}x bigger.`,
+    gain >= 1.05
+      ? `Set waves are about 1.8 times the average wave. The ${sess.spot.feature} made this swell ${gain.toFixed(1)}x bigger.`
+      : "Set waves are about 1.8 times the average wave, so the last one of a set is the one to wait for.",
   ];
   $("we-fact").textContent = (r.completed ? "" : `${r.reason}. `) + facts[i];
   $("we-next").textContent = i === SET_SEQUENCE.length - 1 ? "See results" : "Next wave";
@@ -257,13 +330,17 @@ function showWaveEnd() {
 
 $("we-next").addEventListener("click", nextWave);
 
+const sessionTotal = (sess) => sess.scores.reduce((s, r) => s + r.banked, 0);
+
 function showFinal() {
-  const sess = state.session;
-  const total = sess.scores.reduce((s, r) => s + r.banked, 0);
-  const isNew = total > state.best;
-  if (isNew) { state.best = total; store.set("nazare-best", total); }
+  const sess = state.session, spot = sess.spot;
+  const total = sessionTotal(sess);
+  const best = bestOf(spot);
+  const isNew = total > best;
+  if (isNew) store.set(`bwr-best-${spot.id}`, total);
+  $("f-kicker").textContent = `Session over at ${spot.name}`;
   $("f-total").textContent = total.toLocaleString();
-  $("f-record").textContent = isNew ? "New high score" : `High score ${state.best.toLocaleString()}`;
+  $("f-record").textContent = isNew ? "New high score" : `High score ${best.toLocaleString()}`;
   $("f-record").classList.toggle("new", isNew);
   const box = $("f-waves");
   box.innerHTML = "";
@@ -273,17 +350,14 @@ function showFinal() {
     d.innerHTML = `<span>${["Wave 1", "Wave 2", "Set wave"][i]}</span><b>${r.height.toFixed(0)} m</b><span>${r.banked.toLocaleString()} pts</span>`;
     box.appendChild(d);
   });
-  const gain = sess.fc.canyonGain;
-  $("f-fact").textContent = gain >= 1.15
-    ? `The canyon made your waves ${gain.toFixed(1)}x bigger than a normal beach would.`
-    : "This swell barely felt the canyon. Try a long swell from the west-northwest.";
+  $("f-fact").textContent = spot.finalFact(sess.fc);
   overlay("final");
   showLeaderboard(total);
 }
 
 const touchOnly = matchMedia("(pointer: coarse)").matches;
 const nameInput = $("lb-name");
-nameInput.value = store.get("nazare-name", "");
+nameInput.value = store.get("bwr-name", "");
 
 function showLeaderboard(total) {
   if (!lb.enabled()) return;
@@ -293,11 +367,15 @@ function showLeaderboard(total) {
   if (sess.posted) return;
   $("lb-send").disabled = false;
   $("lb-send").textContent = "Post score";
-  setStatus(`Post ${total.toLocaleString()} points to the leaderboard`);
+  setStatus(`Post ${total.toLocaleString()} points to the ${sess.spot.name} leaderboard`);
   $("lb-list").innerHTML = "";
-  lb.fetchBoard({ limit: 5 })
+  sess.check = lb.fetchBoard({ spot: sess.spot.id, limit: 5 });
+  sess.check
     .then((d) => { if (state.session === sess && !sess.posted) renderList($("lb-list"), d.top); })
-    .catch(() => {});
+    .catch((err) => {
+      // an old backend would file this score under the wrong spot, so do not post to it
+      if (err.outdated && state.session === sess) $("f-lb").hidden = true;
+    });
   if (!touchOnly) nameInput.focus();
 }
 
@@ -306,18 +384,19 @@ $("lb-form").addEventListener("submit", async (e) => {
   const sess = state.session;
   const name = nameInput.value.trim();
   if (!name) { nameInput.focus(); return setStatus("Type a name first", "bad"); }
-  store.set("nazare-name", name);
-  const total = sess.scores.reduce((s, r) => s + r.banked, 0);
+  store.set("bwr-name", name);
+  const total = sessionTotal(sess);
   $("lb-send").disabled = true;
   $("lb-send").textContent = "Posting...";
   setStatus("Saving your score");
   try {
-    const d = await lb.submitScore(name, total, sess.swell);
+    await sess.check?.catch((err) => { if (err.outdated) throw err; });
+    const d = await lb.submitScore(sess.spot.id, name, total, sess.swell);
     sess.posted = true;
     $("lb-form").hidden = true;
     nameInput.blur();
-    const better = d.best > total ? ` Your best today is ${d.best.toLocaleString()}.` : "";
-    setStatus(`You are #${d.rank} of ${d.players} today.${better}`, d.rank === 1 ? "good" : "");
+    const better = d.best > total ? ` Your best here is ${d.best.toLocaleString()}.` : "";
+    setStatus(`You are #${d.rank} of ${d.players} at ${sess.spot.name}.${better}`, d.rank === 1 ? "good" : "");
     renderList($("lb-list"), d.top, d.you, d.rank, d.best);
   } catch (err) {
     $("lb-send").disabled = false;
@@ -348,7 +427,7 @@ function renderList(list, top, you = null, rank = 0, best = 0, flash = null) {
   if (!top.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = "No scores yet today. Be the first.";
+    li.textContent = "No scores yet. Be the first.";
     list.appendChild(li);
     return;
   }
@@ -363,31 +442,61 @@ function renderList(list, top, you = null, rank = 0, best = 0, flash = null) {
 const params = new URLSearchParams(location.search);
 const boardMode = params.has("board");
 
+// Big screen: ?board shows every spot side by side, ?board=<spot id> one spot large
 function startBoard() {
   show("board");
-  const allTime = params.get("board") === "all";
+  const one = spotById(params.get("board"));
   const gameUrl = location.origin + location.pathname;
   $("bd-url").textContent = gameUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  $("bd-title").textContent = one ? one.name : "Big Wave Rider";
+  $("board").classList.toggle("multi", !one);
   drawQr(gameUrl);
   if (!lb.enabled()) {
     $("bd-meta").textContent = "Leaderboard not set up yet: add the Google Sheet link in js/leaderboard.js";
     return;
   }
-  let seen = null;
+  const seen = new Map();
+  const changed = (id) => {
+    const prev = seen.get(id);
+    return prev ? (r) => prev.get(r.name.toLowerCase()) !== r.score : null;
+  };
+  const remember = (id, top) => seen.set(id, new Map(top.map((r) => [r.name.toLowerCase(), r.score])));
+  const surfers = (n) => (n === 1 ? "1 surfer" : `${n} surfers`);
   const poll = async () => {
     try {
-      const d = await lb.fetchBoard({ limit: 16, allTime });
-      const prev = seen;
-      seen = new Map(d.top.map((r) => [r.name.toLowerCase(), r.score]));
-      const who = d.players === 1 ? "1 surfer" : `${d.players} surfers`;
-      $("bd-meta").textContent = allTime ? `${who} all time` : `${who} today`;
-      renderList($("bd-list"), d.top, null, 0, 0, prev && ((r) => prev.get(r.name.toLowerCase()) !== r.score));
-    } catch {
-      if (!seen) $("bd-meta").textContent = "Cannot reach the leaderboard, retrying...";
+      if (one) {
+        const d = await lb.fetchBoard({ spot: one.id, limit: 16 });
+        $("bd-meta").textContent = `${surfers(d.players)}, all time`;
+        renderList($("bd-list"), d.top, null, 0, 0, changed(one.id));
+        remember(one.id, d.top);
+      } else {
+        const d = await lb.fetchAllBoards({ limit: 5 });
+        const total = Object.values(d.spots).reduce((s, b) => s + b.players, 0);
+        $("bd-meta").textContent = `All-time best at every spot, ${surfers(total)}`;
+        renderSpotBoards(d.spots, changed, remember);
+      }
+    } catch (err) {
+      if (err.outdated) $("bd-meta").textContent = "Leaderboard script out of date: redeploy leaderboard/Code.gs";
+      else if (!seen.size) $("bd-meta").textContent = "Cannot reach the leaderboard, retrying...";
     }
     setTimeout(poll, 5000);
   };
   poll();
+}
+
+function renderSpotBoards(boards, changed, remember) {
+  const grid = $("bd-spots");
+  grid.innerHTML = "";
+  for (const spot of SPOTS) {
+    const b = boards[spot.id] || { players: 0, top: [] };
+    const col = document.createElement("section");
+    col.className = "board-spot";
+    col.innerHTML = "<h3></h3><ol class=\"lb-list\"></ol>";
+    col.children[0].textContent = spot.name;
+    renderList(col.children[1], b.top, null, 0, 0, changed(spot.id));
+    remember(spot.id, b.top);
+    grid.appendChild(col);
+  }
 }
 
 function drawQr(url) {
@@ -403,8 +512,10 @@ function drawQr(url) {
   document.head.appendChild(s);
 }
 
+const newSwell = () => { overlay(null); unlock(); show("swell"); };
 $("f-again").addEventListener("click", startSession);
-$("f-swell").addEventListener("click", () => { overlay(null); unlock(); show("swell"); });
+$("f-swell").addEventListener("click", newSwell);
+$("f-spot").addEventListener("click", () => { overlay(null); unlock(); show("home"); });
 
 function pause(on) {
   if (state.screen !== "surf" || !state.game || state.game.state === "over") return;
@@ -424,26 +535,37 @@ const KEYMAP = {
   ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",
 };
 
+function moveSpotFocus(step) {
+  const buttons = [...spotList.children];
+  const at = buttons.indexOf(document.activeElement);
+  const from = at >= 0 ? at : SPOTS.indexOf(state.spot) - step;
+  buttons[(from + step + buttons.length) % buttons.length].focus();
+}
+
 window.addEventListener("keydown", (e) => {
   if (boardMode || e.target.matches?.("input[type=text], textarea")) return;
   const k = KEYMAP[e.code];
   const confirm = e.code === "Enter" || e.code === "NumpadEnter" || e.code === "Space";
   if (k && state.screen === "surf") { state.keys[k] = true; e.preventDefault(); }
-  if (confirm) e.preventDefault();
+  if (state.screen === "home" && !state.overlay && (k === "up" || k === "down")) {
+    e.preventDefault();
+    return moveSpotFocus(k === "down" ? 1 : -1);
+  }
+  if (confirm && !(state.screen === "home" && document.activeElement?.matches(".spot"))) e.preventDefault();
   if (e.repeat) return;
 
   if (state.overlay === "tutorial" && confirm) return $("tutorial-go").click();
   if (state.overlay === "wave-end" && confirm) return nextWave();
   if (state.overlay === "final") {
     if (confirm) return startSession();
-    if (e.code === "Escape" || e.code === "KeyL") { overlay(null); unlock(); return show("swell"); }
+    if (e.code === "Escape" || e.code === "KeyL") return newSwell();
     return;
   }
   if (state.overlay === "pause") {
     if (e.code === "Escape" || confirm || e.code === "KeyP") pause(false);
     return;
   }
-  if (state.screen === "home" && confirm) return show("swell");
+  if (state.screen === "home" && confirm && !document.activeElement?.matches(".spot")) return pickSpot(state.spot);
   if (state.screen === "swell") {
     if (confirm) return state.locked ? surfIt() : lockIn();
     if (e.code === "Escape") return show("home");
@@ -479,10 +601,14 @@ sea.addEventListener("pointerdown", () => {
 
 let last = performance.now();
 function frame(now) {
+  requestAnimationFrame(frame);
   const dt = Math.min((now - last) / 1000, 1 / 30);
   last = now;
   if (state.screen === "swell") {
-    map.draw(dt);
+    if (map.spot) {
+      useBathymetry(map.spot.id);
+      map.draw(dt);
+    }
   } else if (state.game) {
     const g = state.game;
     if (!state.paused && !state.overlay) g.update(dt, state.keys);
@@ -491,11 +617,10 @@ function frame(now) {
     g.draw(ctx, view.w, view.h);
     if (state.screen === "surf") updateHud(g);
   }
-  requestAnimationFrame(frame);
 }
 
 function updateHud(g) {
-  const banked = state.session ? state.session.scores.reduce((s, r) => s + r.banked, 0) : 0;
+  const banked = state.session ? sessionTotal(state.session) : 0;
   const live = g.state !== "over" ? Math.round(g.points * g.mult) : state.endShown ? 0 : g.banked;
   $("h-score").textContent = (banked + live).toLocaleString();
   $("h-progress").style.width = `${Math.min(g.rideT / 25, 1) * 100}%`;
@@ -506,13 +631,8 @@ function updateHud(g) {
 }
 
 requestAnimationFrame(frame);
-syncSliders();
 if (boardMode) startBoard();
-setTimeout(() => {
-  const p = DEMO_SWELL;
-  state.demoFc = forecast(p.period, p.dir, p.size);
-  if (state.screen === "home" && !state.fc) state.game = new SurfGame(state.demoFc.setWave(), { demo: true });
-}, 300);
+else show("home");
 
-window.nazareStarted = true;
+window.gameStarted = true;
 $("load-error").hidden = true;
