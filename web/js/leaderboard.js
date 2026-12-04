@@ -1,5 +1,5 @@
 // Leaderboard on a Google Sheet (leaderboard/README.md). Empty URL = no leaderboard.
-export const LEADERBOARD_URL = "https://script.google.com/macros/s/AKfycbx0gTcYFvw6yHwizNeQWfmcQ-72m9g_CchS9jtIuVVK7P3CKwjKZNedoEXdvFG1W3AtEw/exec";
+export const LEADERBOARD_URL = "https://script.google.com/macros/s/AKfycbxzTvBLDCLlgpui6onY38fT_II20gvSyC666OlCQf7a75NXCF-Koe2_YGvjtGF4ncPS/exec";
 
 export const enabled = () => LEADERBOARD_URL !== "";
 
