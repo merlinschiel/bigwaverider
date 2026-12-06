@@ -453,19 +453,22 @@ function startBoard() {
     return prev ? (r) => prev.get(r.name.toLowerCase()) !== r.score : null;
   };
   const remember = (id, top) => seen.set(id, new Map(top.map((r) => [r.name.toLowerCase(), r.score])));
-  const surfers = (n) => (n === 1 ? "1 surfer" : `${n} surfers`);
+  if (!one) buildSpotBoards();
   const poll = async () => {
     try {
       if (one) {
         const d = await lb.fetchBoard({ spot: one.id, limit: 16 });
-        $("bd-meta").textContent = `${surfers(d.players)}, all time`;
+        $("bd-meta").textContent = "All-time best";
         renderList($("bd-list"), d.top, null, 0, 0, changed(one.id));
         remember(one.id, d.top);
       } else {
         const d = await lb.fetchAllBoards({ limit: 5 });
-        const total = Object.values(d.spots).reduce((s, b) => s + b.players, 0);
-        $("bd-meta").textContent = `All-time best at every spot, ${surfers(total)}`;
-        renderSpotBoards(d.spots, changed, remember);
+        $("bd-meta").textContent = "All-time best at every spot";
+        for (const spot of SPOTS) {
+          const top = d.spots[spot.id]?.top || [];
+          renderList($(`bd-${spot.id}`), top, null, 0, 0, changed(spot.id));
+          remember(spot.id, top);
+        }
       }
     } catch (err) {
       if (err.outdated) $("bd-meta").textContent = "Leaderboard script out of date: redeploy leaderboard/Code.gs";
@@ -476,19 +479,18 @@ function startBoard() {
   poll();
 }
 
-function renderSpotBoards(boards, changed, remember) {
+// One card per spot, with the QR code as the last tile of the grid
+function buildSpotBoards() {
   const grid = $("bd-spots");
-  grid.innerHTML = "";
   for (const spot of SPOTS) {
-    const b = boards[spot.id] || { players: 0, top: [] };
-    const col = document.createElement("section");
-    col.className = "board-spot";
-    col.innerHTML = "<h3></h3><ol class=\"lb-list\"></ol>";
-    col.children[0].textContent = spot.name;
-    renderList(col.children[1], b.top, null, 0, 0, changed(spot.id));
-    remember(spot.id, b.top);
-    grid.appendChild(col);
+    const card = document.createElement("section");
+    card.className = "board-spot";
+    card.innerHTML = `<header><i><svg viewBox="0 0 32 32">${spot.icon}</svg></i><h3></h3></header><ol class="lb-list"></ol>`;
+    card.querySelector("h3").textContent = spot.name;
+    card.querySelector("ol").id = `bd-${spot.id}`;
+    grid.appendChild(card);
   }
+  grid.appendChild($("bd-join"));
 }
 
 function drawQr(url) {

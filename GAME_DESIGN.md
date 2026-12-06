@@ -51,6 +51,10 @@ mechanism, so playing all of them teaches five ways the seafloor builds a wave.
 - Spot icons: one flat line drawing per spot in a dark round badge, in the same palette as
   the maps: white for crests, sand for the seafloor in cross-section, teal for shallow
   water in plan view. Each shows the lesson, not the place.
+- Leaderboards: rows with rank, name and score only, thin dividers, solid gold, silver and
+  bronze rank badges for the top three, the player's own row in aqua. The big-screen board
+  (`?board`) is a grid with one card per spot (icon, name, top five) and the QR code as the
+  last tile. No player counts.
 - Map: depth colours on a log scale, contour lines at the spot's depth ticks, steep slopes
   tinted, land as soft relief, sand at the waterline. White crests, brighter where the
   energy is focused; light blue for crests a feature sends back.
